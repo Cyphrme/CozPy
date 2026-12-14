@@ -1,8 +1,8 @@
 # CozPy
 CozPy is the Python implementation of [Coz](https://github.com/Cyphrme/Coz),
-a cryptographic JSON messaging specification. The Go implementation is the
+a modern cryptographic JSON messaging specification. The Go implementation is the
 reference, and CozPy passes its shared conformance vectors unmodified
-(`test/vectors.json`). Coz was formerly named "Coze".
+(`test/vectors.json`).
 
 ## Install
 CozPy is one file, `coz.py`, for Python 3.10+. Its only dependency is pyca
