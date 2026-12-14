@@ -76,7 +76,6 @@ and SHAKE256.
   only on crafted signatures with non-canonical or small-order points.
 - Ed448 `pub` is not checked to be a valid point, since pyca can't decode
   one. An invalid `pub` still never verifies.
-- Signing a `null` pay raises. Go signs it, but then rejects the coz.
 
 ## License
 BSD 3-Clause. See [LICENSE.md](LICENSE.md).

@@ -99,6 +99,8 @@ class TestCoz(unittest.TestCase):
             ("sign json empty", "MISSING_PAY", lambda: k.sign_pay_json("")),
             ("sign pay None", "MISSING_PAY", lambda: k.sign_pay(None)),
             ("sign unknown alg", "UNKNOWN_ALG", lambda: coz.Key(alg="nope").sign(b"x")),
+            ("sign raw None", "MISSING_PAY", lambda: k.sign_pay_raw(None)),
+            ("sign pay list", "NOT_OBJECT", lambda: k.sign_pay([])),
         ]:
             with self.subTest(name), self.assertRaises(coz.CozError) as cm:
                 f()
