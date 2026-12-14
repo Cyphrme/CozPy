@@ -76,8 +76,6 @@ and SHAKE256.
   only on crafted signatures with non-canonical or small-order points.
 - Ed448 `pub` is not checked to be a valid point, since pyca can't decode
   one. An invalid `pub` still never verifies.
-- CozPy does not refuse signing with a revoked key, so it never raises
-  `REVOKED`.
 - `canonical(raw, can)` with a `can` list raises `NOT_OBJECT` when raw is not
   an object. Go returns `TYPE`, and for `null` it succeeds.
 - `sign_pay_json` raises `JSON` for an empty pay, where Go returns

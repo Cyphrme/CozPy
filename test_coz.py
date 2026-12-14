@@ -78,6 +78,9 @@ class TestCoz(unittest.TestCase):
         big = '{"alg":"ES256","rvk":1,"msg":"' + "x" * coz.RVK_MAX_SIZE + '"}'
         k = coz.new_key("ES256")
         bad = coz.Key(alg="ES256", prv=b"\0" * 32)
+        revoked = coz.new_key("ES256")
+        revoked.revoke()
+        revoked.revoke()  # Re-revoking is allowed.
         for name, code, f in [
             ("b64 padded", "TYPE", lambda: coz.b64_decode("AA==")),
             ("b64 trailing bits", "TYPE", lambda: coz.b64_decode("AB")),
@@ -90,6 +93,8 @@ class TestCoz(unittest.TestCase):
             ("ph verify", "UNKNOWN_ALG", lambda: coz.Key(
                 alg="Ed25519ph", pub=bytes(32)).verify_coz(coz.Coz(pay="{}", sig=bytes(64)))),
             ("revoke inconsistent", "KEY", lambda: coz.Key(alg="ES256").revoke()),
+            ("sign revoked", "REVOKED", lambda: revoked.sign_pay({"alg": "ES256"})),
+            ("sign coz revoked", "REVOKED", lambda: revoked.sign_coz(coz.Coz(pay="{}"))),
         ]:
             with self.subTest(name), self.assertRaises(coz.CozError) as cm:
                 f()
