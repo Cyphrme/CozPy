@@ -2,7 +2,8 @@
 CozPy is the Python implementation of [Coz](https://github.com/Cyphrme/Coz),
 a modern cryptographic JSON messaging specification. The Go implementation is the
 reference, and CozPy passes its shared conformance vectors unmodified
-(`test/vectors.json`).
+(`test/vectors.json`), including their error
+codes.
 
 ## Install
 CozPy is one file, `coz.py`, for Python 3.10+. Its only dependency is pyca
@@ -36,7 +37,10 @@ print(pub.verify_coz(cz))  # True
 ## API
 Names follow Go's, in Python style. Bytes fields (`prv`, `pub`, `tmb`,
 `cad`, `sig`, `czd`) are `bytes` and b64ut in JSON. JSON in and out is
-`str`, and input may also be `bytes`. Every error is a `CozError`.
+`str`, and input may also be `bytes`. Every error is a `CozError`, and
+its `.code` is one of the codes in `Code`, e.g. `"MISSING_PAY"`, the
+same SCREAMING strings as Go's `errors.go` and `test/errors.json`.
+Human messages are unchanged.
 
 | Go                        | Python                                      |
 | :------------------------ | :------------------------------------------ |
@@ -72,6 +76,13 @@ and SHAKE256.
   only on crafted signatures with non-canonical or small-order points.
 - Ed448 `pub` is not checked to be a valid point, since pyca can't decode
   one. An invalid `pub` still never verifies.
+- CozPy does not refuse signing with a revoked key, so it never raises
+  `REVOKED`.
+- `canonical(raw, can)` with a `can` list raises `NOT_OBJECT` when raw is not
+  an object. Go returns `TYPE`, and for `null` it succeeds.
+- `sign_pay_json` raises `JSON` for an empty pay, where Go returns
+  `MISSING_PAY`. `sign_pay(None)` raises `AttributeError`, and `sign` with an
+  unknown alg raises `AttributeError`, both `CozError` in Go.
 - Signing a `null` pay raises. Go signs it, but then rejects the coz.
 
 ## License

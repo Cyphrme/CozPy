@@ -19,8 +19,8 @@ GO = [
 
 
 def run(case, keys):
-    """run returns a vector case's outcome and absent fields, as Go's vecRun
-    does."""
+    """run returns a vector case's outcome, error code, and absent fields, as
+    Go's vecRun does."""
     raw = case.get("coz")
     if raw is None:
         raw = coz.b64_decode(case["coz_b64ut"])  # Bytes, e.g. invalid UTF-8.
@@ -28,11 +28,11 @@ def run(case, keys):
         cz = coz.Coz.from_json(raw)
         if case["op"] == "meta":
             cz.meta()
-            return "ok", [n for n in ("czd", "key", "sig") if not getattr(cz, n)]
+            return "ok", "", [n for n in ("czd", "key", "sig") if not getattr(cz, n)]
         valid = coz.Key.from_json(json.dumps(keys[case["key"]])).verify_coz(cz)
-    except coz.CozError:
-        return "error", []
-    return ("valid" if valid else "invalid"), []
+    except coz.CozError as e:
+        return "error", e.code, []
+    return ("valid" if valid else "invalid"), "", []
 
 
 class TestCoz(unittest.TestCase):
@@ -44,7 +44,8 @@ class TestCoz(unittest.TestCase):
             v = json.load(f)
         for c in v["cases"]:
             with self.subTest(op=c["op"], name=c["name"]):
-                self.assertEqual(run(c, v["keys"]), (c["want"], c.get("absent", [])))
+                self.assertEqual(run(c, v["keys"]),
+                                 (c["want"], c.get("code", ""), c.get("absent", [])))
 
     def test_algs(self):
         """test_algs verifies Go's signatures, and signs, verifies, and revokes
@@ -75,18 +76,24 @@ class TestCoz(unittest.TestCase):
         self.assertEqual(coz.b64_encode(golden.thumbprint()),
                          "U5XUZots-WmQYcQWmsO751Xk0yeVi9XUKWQ2mGz6Aqg")
         big = '{"alg":"ES256","rvk":1,"msg":"' + "x" * coz.RVK_MAX_SIZE + '"}'
-        for name, f in [
-            ("b64 padded", lambda: coz.b64_decode("AA==")),
-            ("b64 trailing bits", lambda: coz.b64_decode("AB")),
-            ("NaN", lambda: coz.Coz.from_json('{"pay":{"a":NaN}}')),
-            ("rvk size", lambda: coz.parse_pay(big)),
-            ("sign alg mismatch", lambda: coz.new_key("ES256").sign_pay({"alg": "ES384"})),
-            ("sign null pay", lambda: coz.new_key("ES256").sign_pay_json("null")),
-            ("ph verify", lambda: coz.Key(alg="Ed25519ph", pub=bytes(32)).verify_coz(
-                coz.Coz(pay="{}", sig=bytes(64)))),
+        k = coz.new_key("ES256")
+        bad = coz.Key(alg="ES256", prv=b"\0" * 32)
+        for name, code, f in [
+            ("b64 padded", "TYPE", lambda: coz.b64_decode("AA==")),
+            ("b64 trailing bits", "TYPE", lambda: coz.b64_decode("AB")),
+            ("NaN", "JSON", lambda: coz.Coz.from_json('{"pay":{"a":NaN}}')),
+            ("rvk size", "REVOKE_SIZE", lambda: coz.parse_pay(big)),
+            ("unknown hash", "UNKNOWN_ALG", lambda: coz.digest("MD5", b"")),
+            ("sign alg mismatch", "ALG_MISMATCH", lambda: k.sign_pay({"alg": "ES384"})),
+            ("sign null pay", "TYPE", lambda: k.sign_pay_json("null")),
+            ("sign bad prv", "KEY", lambda: bad.sign(b"x")),
+            ("ph verify", "UNKNOWN_ALG", lambda: coz.Key(
+                alg="Ed25519ph", pub=bytes(32)).verify_coz(coz.Coz(pay="{}", sig=bytes(64)))),
+            ("revoke inconsistent", "KEY", lambda: coz.Key(alg="ES256").revoke()),
         ]:
-            with self.subTest(name):
-                self.assertRaises(coz.CozError, f)
+            with self.subTest(name), self.assertRaises(coz.CozError) as cm:
+                f()
+            self.assertEqual(cm.exception.code, code)
 
 
 if __name__ == "__main__":

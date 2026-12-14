@@ -27,8 +27,40 @@ KEY_CANON = ["alg", "pub"]
 CZD_CANON = ["cad", "sig"]
 
 
+class Code:
+    """Code lists Coz's error codes, SCREAMING strings shared by every Coz
+    implementation; see Coz's test/errors.json. A failed signature check is not
+    an error, so no code covers it."""
+
+    JSON = "JSON"  # Invalid JSON or UTF-8, or trailing data.
+    DUPLICATE = "DUPLICATE"  # Duplicate JSON name at any depth.
+    NOT_OBJECT = "NOT_OBJECT"  # A value that must be a JSON object.
+    MISSING_PAY = "MISSING_PAY"  # No pay.
+    TYPE = "TYPE"  # Incorrectly typed field, or invalid b64ut.
+    EMPTY = "EMPTY"  # Empty field that must not be empty.
+    TIMESTAMP = "TIMESTAMP"  # now or rvk out of range or not an integer.
+    UNKNOWN_ALG = "UNKNOWN_ALG"  # Unknown, unsupported, or absent alg.
+    ALG_MISMATCH = "ALG_MISMATCH"  # Key, pay, or parameter algs differ.
+    TMB_MISMATCH = "TMB_MISMATCH"  # tmb is not the thumbprint of pub.
+    CAD_MISMATCH = "CAD_MISMATCH"  # cad is not the digest of pay.
+    CZD_MISMATCH = "CZD_MISMATCH"  # czd is not the digest of cad and sig.
+    KEY_INCONSISTENT = "KEY_INCONSISTENT"  # Key fields disagree, e.g. pub.
+    KEY = "KEY"  # Missing or malformed key material.
+    REVOKE_SIZE = "REVOKE_SIZE"  # Revoke pay larger than RVK_MAX_SIZE.
+    REVOKED = "REVOKED"  # Signing with a revoked key.
+
+
 class CozError(ValueError):
-    """CozError is raised for invalid Coz input and failed Coz checks."""
+    """CozError is raised for invalid Coz input and failed Coz checks. code is
+    the error's Code, e.g. "MISSING_PAY". Divergences: REVOKED is never raised,
+    since CozPy does not refuse signing with a revoked key, and
+    canonical(raw, can) gives NOT_OBJECT, not Go's TYPE, for a non-object.
+    See README.md."""
+
+    def __init__(self, message, code):
+        """__init__ sets the message and the error code."""
+        super().__init__(message)
+        self.code = code
 
 
 # Hash name: (hashlib name, digest size). SHAKE has a fixed size in Coz.
@@ -109,7 +141,7 @@ def _sig_hash(alg):
 def digest(hsh, msg):
     """digest hashes msg with the hash alg hsh."""
     if hsh not in HASHES:
-        raise CozError(f"Hash: invalid HshAlg {_quote(hsh)}")
+        raise CozError(f"Hash: invalid HshAlg {_quote(hsh)}", Code.UNKNOWN_ALG)
     name, size = HASHES[hsh]
     h = hashlib.new(name, msg)
     return h.digest(size) if name.startswith("shake") else h.digest()
@@ -135,21 +167,21 @@ def b64_decode(s):
     if isinstance(s, (bytes, bytearray)):
         s = bytes(s).decode("ascii", "replace")
     if not isinstance(s, str) or not _B64UT.fullmatch(s) or len(s) % 4 == 1:
-        raise CozError(f"B64: illegal base64 data {s!r}")
+        raise CozError(f"B64: illegal base64 data {s!r}", Code.TYPE)
     b = base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
     if b64_encode(b) != s:
-        raise CozError(f"B64: non-canonical base64 data {s!r}")
+        raise CozError(f"B64: non-canonical base64 data {s!r}", Code.TYPE)
     return b
 
 
 def _b64(ctx, v):
     """_b64 decodes the JSON value v as b64ut. ctx names the field in errors."""
     if not isinstance(v, str):
-        raise CozError(f"{ctx} must be a string")
+        raise CozError(f"{ctx} must be a string", Code.TYPE)
     try:
         return b64_decode(v)
     except CozError as e:
-        raise CozError(f"{ctx}: {e}") from None
+        raise CozError(f"{ctx}: {e}", e.code) from None
 
 
 class _Int(int):
@@ -177,7 +209,7 @@ def _float(s):
 def _constant(s):
     """_constant rejects NaN and Infinity, which Python accepts but JSON
     doesn't."""
-    raise CozError(f"Coz: invalid JSON value {s}")
+    raise CozError(f"Coz: invalid JSON value {s}", Code.JSON)
 
 
 def _object(pairs):
@@ -185,7 +217,7 @@ def _object(pairs):
     d = {}
     for k, v in pairs:
         if k in d:
-            raise CozError(f"Coz: JSON duplicate field {_quote(k)}")
+            raise CozError(f"Coz: JSON duplicate field {_quote(k)}", Code.DUPLICATE)
         d[k] = v
     return d
 
@@ -204,7 +236,7 @@ def _check_utf8(v):
         try:
             v.encode()
         except UnicodeEncodeError:
-            raise CozError("Coz: invalid UTF-8") from None
+            raise CozError("Coz: invalid UTF-8", Code.JSON) from None
     elif isinstance(v, dict):
         for k, x in v.items():
             _check_utf8(k)
@@ -222,13 +254,13 @@ def _loads(raw):
         text = raw if isinstance(raw, str) else bytes(raw).decode()
         text.encode()  # A str may hold lone surrogates.
     except UnicodeError:
-        raise CozError("Coz: invalid UTF-8") from None
+        raise CozError("Coz: invalid UTF-8", Code.JSON) from None
     try:
         v = _DECODER.decode(text)
     except json.JSONDecodeError as e:
-        raise CozError(f"Coz: invalid JSON: {e}") from None
+        raise CozError(f"Coz: invalid JSON: {e}", Code.JSON) from None
     except RecursionError:
-        raise CozError("Coz: invalid JSON: nested too deeply") from None
+        raise CozError("Coz: invalid JSON: nested too deeply", Code.JSON) from None
     if "\\u" in text:
         _check_utf8(v)
     return text, v
@@ -284,7 +316,7 @@ def canon(raw):
     """canon returns the top-level names of the JSON object raw in order."""
     names = check_json(raw)
     if names is None:
-        raise CozError("Canon: JSON value is not an object")
+        raise CozError("Canon: JSON value is not an object", Code.NOT_OBJECT)
     return names
 
 
@@ -295,7 +327,7 @@ def canonical(raw, can=None):
     if can is None:
         return _compact(text)
     if not isinstance(v, dict):
-        raise CozError("Canon: JSON value is not an object")
+        raise CozError("Canon: JSON value is not an object", Code.NOT_OBJECT)
     m = dict(_members(text))
     names = [k for i, k in enumerate(can) if k in m and k not in can[:i]]
     return "{" + ",".join(_quote(k) + ":" + _compact(m[k]) for k in names) + "}"
@@ -315,12 +347,12 @@ def _timestamp(v):
     """_timestamp checks that v is an integer in [0, 2^53 - 1]. It rejects -0,
     a second spelling of 0 that would give a different cad."""
     if v is None:
-        raise CozError("coz.Timestamp: null is invalid")
+        raise CozError("coz.Timestamp: null is invalid", Code.TIMESTAMP)
     if not isinstance(v, _Int):
-        raise CozError(f"coz.Timestamp: value given {_raw(v)} is not an integer")
+        raise CozError(f"coz.Timestamp: value given {_raw(v)} is not an integer", Code.TIMESTAMP)
     if v.raw.startswith("-") or v > MAX_SAFE_TIMESTAMP:
         raise CozError(f"coz.Timestamp: value given {v.raw} is invalid. "
-                       f"Must be between 0 and {MAX_SAFE_TIMESTAMP} inclusive")
+                       f"Must be between 0 and {MAX_SAFE_TIMESTAMP} inclusive", Code.TIMESTAMP)
     return int(v)
 
 
@@ -345,19 +377,19 @@ def parse_pay(raw):
     names in order. It errors on duplicates, invalid UTF-8, and standard fields
     that are incorrectly typed. Like Go, null gives an empty Pay and no names."""
     if not raw:
-        raise CozError("Coz: missing pay")
+        raise CozError("Coz: missing pay", Code.MISSING_PAY)
     text, v = _loads(raw)
     p = Pay()
     if v is None:
         return p, None
     if not isinstance(v, dict):
-        raise CozError("Pay.UnmarshalJSON: pay must be an object")
+        raise CozError("Pay.UnmarshalJSON: pay must be an object", Code.NOT_OBJECT)
     for name, x in v.items():
         if name in ("alg", "tmb", "typ", "msg") and not isinstance(x, str):
-            raise CozError(f"Pay.UnmarshalJSON: pay.{name} must be a string")
+            raise CozError(f"Pay.UnmarshalJSON: pay.{name} must be a string", Code.TYPE)
         if name == "alg":
             if x == "":  # Present, so it must name an alg.
-                raise CozError("Pay.UnmarshalJSON: pay.alg must not be empty")
+                raise CozError("Pay.UnmarshalJSON: pay.alg must not be empty", Code.EMPTY)
             p.alg = x
         elif name in ("now", "rvk"):
             setattr(p, name, _timestamp(x))
@@ -366,13 +398,13 @@ def parse_pay(raw):
         elif name in ("tmb", "dig"):
             b = _b64(f"Pay.UnmarshalJSON: pay.{name}", x)
             if not b:
-                raise CozError(f"Pay.UnmarshalJSON: pay.{name} must not be empty")
+                raise CozError(f"Pay.UnmarshalJSON: pay.{name} must not be empty", Code.EMPTY)
             if name == "tmb":
                 p.tmb = b
     size = len(text.encode())
     if p.rvk > 0 and RVK_MAX_SIZE > 0 and size > RVK_MAX_SIZE:
         raise CozError(f"Pay.UnmarshalJSON: revoke message size {size} "
-                       f"exceeds RVK_MAX_SIZE {RVK_MAX_SIZE}")
+                       f"exceeds RVK_MAX_SIZE {RVK_MAX_SIZE}", Code.REVOKE_SIZE)
     return p, list(v)
 
 
@@ -399,18 +431,18 @@ class Key:
         if v is None:
             return k
         if not isinstance(v, dict):
-            raise CozError("Key.UnmarshalJSON: key must be an object")
+            raise CozError("Key.UnmarshalJSON: key must be an object", Code.NOT_OBJECT)
         for name, x in v.items():
             if name in ("alg", "tag", "typ"):
                 if not isinstance(x, str):
-                    raise CozError(f"Key.UnmarshalJSON: key.{name} must be a string")
+                    raise CozError(f"Key.UnmarshalJSON: key.{name} must be a string", Code.TYPE)
                 if name == "alg" and x == "":
-                    raise CozError("Key.UnmarshalJSON: key.alg must not be empty")
+                    raise CozError("Key.UnmarshalJSON: key.alg must not be empty", Code.EMPTY)
                 setattr(k, name, x)
             elif name in ("prv", "tmb", "pub"):
                 b = _b64(f"Key.UnmarshalJSON: key.{name}", x)
                 if not b:
-                    raise CozError(f"Key.UnmarshalJSON: key.{name} must not be empty")
+                    raise CozError(f"Key.UnmarshalJSON: key.{name} must not be empty", Code.EMPTY)
                 setattr(k, name, b)
             elif name in ("now", "rvk"):
                 setattr(k, name, _timestamp(x))
@@ -445,7 +477,8 @@ class Key:
             try:
                 self._ec_pub()
             except ValueError:
-                raise CozError(f"{ctx}: invalid pub for alg {_quote(self.alg)}") from None
+                raise CozError(f"{ctx}: invalid pub for alg {_quote(self.alg)}",
+                               Code.KEY) from None
 
     def _calc_tmb(self):
         """_calc_tmb returns tmb, the digest of canon [alg, pub]. The caller
@@ -459,7 +492,7 @@ class Key:
         size = p.pub_size if p else 0
         if len(self.pub) != size:
             raise CozError(f"{ctx}: incorrect pub length for alg {_quote(self.alg)}; "
-                           f"expected {size}, given {len(self.pub)}")
+                           f"expected {size}, given {len(self.pub)}", Code.KEY)
         self._check_pub(ctx)
         return self._calc_tmb()
 
@@ -493,9 +526,9 @@ class Key:
         size = p.prv_size if p else 0
         if len(self.prv) != size:
             raise CozError(f"Sign: incorrect prv length for alg {_quote(self.alg)}; "
-                           f"expected {size}, given {len(self.prv)}")
+                           f"expected {size}, given {len(self.prv)}", Code.KEY)
         if self.alg in UNSUPPORTED:
-            raise CozError(f"Sign: unsupported alg {_quote(self.alg)}")
+            raise CozError(f"Sign: unsupported alg {_quote(self.alg)}", Code.UNKNOWN_ALG)
         try:
             if p.genus == "ECDSA":
                 k = ec.derive_private_key(int.from_bytes(self.prv, "big"), p.curve())
@@ -508,7 +541,7 @@ class Key:
             cls = ed448.Ed448PrivateKey if self.alg == "Ed448" else ed25519.Ed25519PrivateKey
             return cls.from_private_bytes(self.prv).sign(dig)
         except ValueError as e:
-            raise CozError(f"Sign: {e}") from None
+            raise CozError(f"Sign: {e}", Code.KEY) from None
 
     def verify(self, dig, sig):
         """verify reports whether sig is valid over dig, typically cad. sig must
@@ -553,40 +586,40 @@ class Key:
         at least one of pub, tmb, and prv. A public key may still be
         cryptographically invalid; use verify_coz when a coz is available."""
         if not self.alg:
-            raise CozError("Consistent: alg must be set")
+            raise CozError("Consistent: alg must be set", Code.KEY)
         if not (self.pub or self.tmb or self.prv):
-            raise CozError("Consistent: at least one of [pub, tmb, prv] must be set")
+            raise CozError("Consistent: at least one of [pub, tmb, prv] must be set", Code.KEY)
         if self.prv:
             given = self.pub
             self.pub = self._calc_pub()
             if given and given != self.pub:
                 raise CozError(f'Consistent: incorrect pub; expected "{b64_encode(self.pub)}", '
-                               f'given "{b64_encode(given)}"')
+                               f'given "{b64_encode(given)}"', Code.KEY_INCONSISTENT)
             if not self.valid():
-                raise CozError("Consistent: key is invalid")
+                raise CozError("Consistent: key is invalid", Code.KEY_INCONSISTENT)
         if self.pub:
             given = self.tmb
             self.tmb = self._pub_tmb("Consistent")
             if given and given != self.tmb:
                 raise CozError(f'Consistent: incorrect tmb; expected "{b64_encode(self.tmb)}", '
-                               f'given "{b64_encode(given)}"')
+                               f'given "{b64_encode(given)}"', Code.TMB_MISMATCH)
         size = HASHES.get(_sig_hash(self.alg), ("", 0))[1]
         if len(self.tmb) != size:
             raise CozError(f"Consistent: incorrect tmb length for alg {_quote(self.alg)}; "
-                           f"expected {size}, given {len(self.tmb)}")
+                           f"expected {size}, given {len(self.tmb)}", Code.KEY)
 
     def _sign_json(self, text):
         """_sign_json checks pay against the key, then signs it compacted.
         Divergence: Go signs a null pay, which its own parser then rejects."""
         p, names = parse_pay(text)
         if names is None:
-            raise CozError("Coz: pay must not be null")
+            raise CozError("Coz: pay must not be null", Code.TYPE)
         if p.alg and p.alg != self.alg:
             raise CozError(f"SignPay: key.alg {_quote(self.alg)} and pay.alg "
-                           f"{_quote(p.alg)} do not match")
+                           f"{_quote(p.alg)} do not match", Code.ALG_MISMATCH)
         if p.tmb and p.tmb != self.tmb:
             raise CozError(f'SignPay: key tmb "{b64_encode(self.tmb)}" and pay.tmb '
-                           f'"{b64_encode(p.tmb)}" do not match')
+                           f'"{b64_encode(p.tmb)}" do not match', Code.TMB_MISMATCH)
         pay = _compact(text)
         return Coz(pay=pay, sig=self.sign(digest(_sig_hash(self.alg), pay.encode())))
 
@@ -603,7 +636,8 @@ class Key:
 
     def sign_pay_json(self, raw):
         """sign_pay_json signs JSON pay, keeping its field order. A non-zero now
-        is set to the current time first."""
+        is set to the current time first. Divergence: an empty pay raises JSON,
+        where Go raises MISSING_PAY."""
         text, _ = _loads(raw)
         p, names = parse_pay(text)
         if p.now:
@@ -625,22 +659,25 @@ class Key:
         p, _ = parse_pay(cz.pay)
         if p.alg and p.alg != self.alg:
             raise CozError(f"VerifyCoz: key.alg {_quote(self.alg)} and pay.alg "
-                           f"{_quote(p.alg)} do not match")
+                           f"{_quote(p.alg)} do not match", Code.ALG_MISMATCH)
         if self.alg in UNSUPPORTED:
-            raise CozError(f"VerifyCoz: unsupported alg {_quote(self.alg)}")
+            raise CozError(f"VerifyCoz: unsupported alg {_quote(self.alg)}", Code.UNKNOWN_ALG)
         # Compute tmb from pub so a hand-built key can't claim another's tmb.
         tmb = self._pub_tmb("VerifyCoz")
         if self.tmb and self.tmb != tmb:
-            raise CozError(f'VerifyCoz: key tmb "{b64_encode(self.tmb)}" does not match its pub')
+            raise CozError(f'VerifyCoz: key tmb "{b64_encode(self.tmb)}" does not match its pub',
+                           Code.TMB_MISMATCH)
         if p.tmb and p.tmb != tmb:
             raise CozError(f'VerifyCoz: key tmb "{b64_encode(tmb)}" and pay.tmb '
-                           f'"{b64_encode(p.tmb)}" do not match')
+                           f'"{b64_encode(p.tmb)}" do not match', Code.TMB_MISMATCH)
         h = _sig_hash(self.alg)
         cad = digest(h, _compact(_loads(cz.pay)[0]).encode())
         if cz.cad and cz.cad != cad:
-            raise CozError(f'VerifyCoz: coz cad "{b64_encode(cz.cad)}" does not match pay')
+            raise CozError(f'VerifyCoz: coz cad "{b64_encode(cz.cad)}" does not match pay',
+                           Code.CAD_MISMATCH)
         if cz.czd and cz.czd != gen_czd(h, cad, cz.sig):
-            raise CozError(f'VerifyCoz: coz czd "{b64_encode(cz.czd)}" does not match cad and sig')
+            raise CozError(f'VerifyCoz: coz czd "{b64_encode(cz.czd)}" does not match cad and sig',
+                           Code.CZD_MISMATCH)
         return self.verify(cad, cz.sig)
 
     def revoke(self):
@@ -649,7 +686,7 @@ class Key:
         try:
             self.consistent()
         except CozError as e:
-            raise CozError(f"Revoke: Coz key is not consistent; {e}") from None
+            raise CozError(f"Revoke: Coz key is not consistent; {e}", e.code) from None
         t = now()
         cz = self.sign_pay_raw({"alg": self.alg, "now": t,
                                 "tmb": b64_encode(self.tmb), "rvk": t})
@@ -665,7 +702,7 @@ def new_key(alg):
     """new_key generates a new key for alg."""
     p = SIG_ALGS.get(alg)
     if p is None or alg in UNSUPPORTED:
-        raise CozError(f"NewKey: unsupported alg {_quote(alg)}")
+        raise CozError(f"NewKey: unsupported alg {_quote(alg)}", Code.UNKNOWN_ALG)
     k = Key(alg=alg)
     if p.genus == "ECDSA":
         d = ec.generate_private_key(p.curve()).private_numbers().private_value
@@ -704,23 +741,23 @@ class Coz:
         if v is None:
             return cz
         if not isinstance(v, dict):
-            raise CozError("Coz: coz must be an object")
+            raise CozError("Coz: coz must be an object", Code.NOT_OBJECT)
         raws = dict(_members(text))
         for name, x in v.items():
             if name in ("pay", "key", "can") and x is None:
-                raise CozError(f"Coz: {name} must not be null")
+                raise CozError(f"Coz: {name} must not be null", Code.TYPE)
             if name == "pay":
                 cz.pay = raws["pay"]
             elif name == "key":
                 cz.key = Key.from_json(raws["key"])
             elif name == "can":
                 if not isinstance(x, list) or not all(isinstance(n, str) for n in x):
-                    raise CozError("Coz: can must be an array of strings")
+                    raise CozError("Coz: can must be an array of strings", Code.TYPE)
                 cz.can = x
             elif name in ("cad", "sig", "czd"):
                 b = _b64(f"Coz: {name}", x)
                 if not b:
-                    raise CozError(f"Coz: {name} must not be empty")
+                    raise CozError(f"Coz: {name} must not be empty", Code.EMPTY)
                 setattr(cz, name, b)
         return cz
 
@@ -743,7 +780,7 @@ class Coz:
         czd is calculated only if sig is set. meta does no cryptographic
         verification."""
         if self.pay is None:
-            raise CozError("Meta: missing pay")
+            raise CozError("Meta: missing pay", Code.MISSING_PAY)
         self.meta_with_alg("")
 
     def meta_with_alg(self, alg):
@@ -752,13 +789,13 @@ class Coz:
         self.parsed, names = parse_pay(self.pay)
         alg = alg or self.parsed.alg
         if not alg:  # No alg, so no hash for cad.
-            raise CozError("MetaWithAlg: pay.alg or alg parameter must be set")
+            raise CozError("MetaWithAlg: pay.alg or alg parameter must be set", Code.UNKNOWN_ALG)
         if self.parsed.alg and alg != self.parsed.alg:
             raise CozError(f"MetaWithAlg: pay.alg {_quote(self.parsed.alg)} and alg "
-                           f"parameter {_quote(alg)} do not match")
+                           f"parameter {_quote(alg)} do not match", Code.ALG_MISMATCH)
         h = hash_alg(alg)
         self.cad = digest(h, _compact(_loads(self.pay)[0]).encode())
         if names is None:
-            raise CozError("Canon: JSON value is not an object")
+            raise CozError("Canon: JSON value is not an object", Code.NOT_OBJECT)
         self.can = names
         self.czd = gen_czd(h, self.cad, self.sig) if self.sig else b""
