@@ -610,8 +610,7 @@ class Key:
 
     def _sign_json(self, text):
         """_sign_json checks pay against the key, then signs it compacted. It
-        refuses a revoked key. Divergence: Go signs a null pay, which its own
-        parser then rejects."""
+        refuses a revoked key."""
         p, names = parse_pay(text)
         if names is None:
             raise CozError("Coz: pay must not be null", Code.TYPE)
@@ -633,12 +632,14 @@ class Key:
         non-zero now, sign_pay first sets it to the current time, as Go does."""
         if pay is None:
             raise CozError("Coz: missing pay", Code.MISSING_PAY)
-        if pay.get("now"):
+        if isinstance(pay, dict) and pay.get("now"):
             pay["now"] = now()
         return self.sign_pay_raw(pay)
 
     def sign_pay_raw(self, pay):
         """sign_pay_raw signs pay, a dict, without changing any field."""
+        if pay is None:
+            raise CozError("Coz: missing pay", Code.MISSING_PAY)
         return self._sign_json(marshal(pay))
 
     def sign_pay_json(self, raw):
