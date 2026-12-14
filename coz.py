@@ -52,8 +52,8 @@ class Code:
 
 class CozError(ValueError):
     """CozError is raised for invalid Coz input and failed Coz checks. code is
-    the error's Code, e.g. "MISSING_PAY". Divergence: canonical(raw, can)
-    gives NOT_OBJECT, not Go's TYPE, for a non-object. See README.md."""
+    the error's Code, e.g. "MISSING_PAY". See README.md for
+    divergences."""
 
     def __init__(self, message, code):
         """__init__ sets the message and the error code."""
@@ -324,8 +324,10 @@ def canonical(raw, can=None):
     text, v = _loads(raw)
     if can is None:
         return _compact(text)
+    if v is None:  # Go unmarshals null into an empty map.
+        return "{}"
     if not isinstance(v, dict):
-        raise CozError("Canon: JSON value is not an object", Code.NOT_OBJECT)
+        raise CozError("Canon: JSON value is not an object", Code.TYPE)
     m = dict(_members(text))
     names = [k for i, k in enumerate(can) if k in m and k not in can[:i]]
     return "{" + ",".join(_quote(k) + ":" + _compact(m[k]) for k in names) + "}"
@@ -525,7 +527,7 @@ class Key:
         if len(self.prv) != size:
             raise CozError(f"Sign: incorrect prv length for alg {_quote(self.alg)}; "
                            f"expected {size}, given {len(self.prv)}", Code.KEY)
-        if self.alg in UNSUPPORTED:
+        if p is None or self.alg in UNSUPPORTED:
             raise CozError(f"Sign: unsupported alg {_quote(self.alg)}", Code.UNKNOWN_ALG)
         try:
             if p.genus == "ECDSA":
@@ -629,6 +631,8 @@ class Key:
     def sign_pay(self, pay):
         """sign_pay signs pay, a dict, and returns a new Coz. If pay has a
         non-zero now, sign_pay first sets it to the current time, as Go does."""
+        if pay is None:
+            raise CozError("Coz: missing pay", Code.MISSING_PAY)
         if pay.get("now"):
             pay["now"] = now()
         return self.sign_pay_raw(pay)
@@ -639,8 +643,9 @@ class Key:
 
     def sign_pay_json(self, raw):
         """sign_pay_json signs JSON pay, keeping its field order. A non-zero now
-        is set to the current time first. Divergence: an empty pay raises JSON,
-        where Go raises MISSING_PAY."""
+        is set to the current time first."""
+        if not raw:
+            raise CozError("Coz: missing pay", Code.MISSING_PAY)
         text, _ = _loads(raw)
         p, names = parse_pay(text)
         if p.now:

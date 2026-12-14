@@ -95,10 +95,15 @@ class TestCoz(unittest.TestCase):
             ("revoke inconsistent", "KEY", lambda: coz.Key(alg="ES256").revoke()),
             ("sign revoked", "REVOKED", lambda: revoked.sign_pay({"alg": "ES256"})),
             ("sign coz revoked", "REVOKED", lambda: revoked.sign_coz(coz.Coz(pay="{}"))),
+            ("canonical array", "TYPE", lambda: coz.canonical("[]", ["a"])),
+            ("sign json empty", "MISSING_PAY", lambda: k.sign_pay_json("")),
+            ("sign pay None", "MISSING_PAY", lambda: k.sign_pay(None)),
+            ("sign unknown alg", "UNKNOWN_ALG", lambda: coz.Key(alg="nope").sign(b"x")),
         ]:
             with self.subTest(name), self.assertRaises(coz.CozError) as cm:
                 f()
             self.assertEqual(cm.exception.code, code)
+        self.assertEqual(coz.canonical("null", ["a"]), "{}")  # As Go.
 
 
 if __name__ == "__main__":
