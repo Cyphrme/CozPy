@@ -52,10 +52,8 @@ class Code:
 
 class CozError(ValueError):
     """CozError is raised for invalid Coz input and failed Coz checks. code is
-    the error's Code, e.g. "MISSING_PAY". Divergences: REVOKED is never raised,
-    since CozPy does not refuse signing with a revoked key, and
-    canonical(raw, can) gives NOT_OBJECT, not Go's TYPE, for a non-object.
-    See README.md."""
+    the error's Code, e.g. "MISSING_PAY". Divergence: canonical(raw, can)
+    gives NOT_OBJECT, not Go's TYPE, for a non-object. See README.md."""
 
     def __init__(self, message, code):
         """__init__ sets the message and the error code."""
@@ -609,11 +607,16 @@ class Key:
                            f"expected {size}, given {len(self.tmb)}", Code.KEY)
 
     def _sign_json(self, text):
-        """_sign_json checks pay against the key, then signs it compacted.
-        Divergence: Go signs a null pay, which its own parser then rejects."""
+        """_sign_json checks pay against the key, then signs it compacted. It
+        refuses a revoked key. Divergence: Go signs a null pay, which its own
+        parser then rejects."""
         p, names = parse_pay(text)
         if names is None:
             raise CozError("Coz: pay must not be null", Code.TYPE)
+        # A revoked key must not sign, as in Go. Revoke clears key.rvk while it
+        # signs, so revoking still works.
+        if self.is_revoked():
+            raise CozError("Coz: key is revoked", Code.REVOKED)
         if p.alg and p.alg != self.alg:
             raise CozError(f"SignPay: key.alg {_quote(self.alg)} and pay.alg "
                            f"{_quote(p.alg)} do not match", Code.ALG_MISMATCH)
@@ -682,14 +685,20 @@ class Key:
 
     def revoke(self):
         """revoke returns a signed self-revoke coz and sets key.rvk to its
-        time."""
+        time. Revoking an already revoked key is allowed, as in Go."""
         try:
             self.consistent()
         except CozError as e:
             raise CozError(f"Revoke: Coz key is not consistent; {e}", e.code) from None
         t = now()
-        cz = self.sign_pay_raw({"alg": self.alg, "now": t,
-                                "tmb": b64_encode(self.tmb), "rvk": t})
+        # Signing refuses a revoked key, so clear rvk while signing, as Go does.
+        rvk, self.rvk = self.rvk, 0
+        try:
+            cz = self.sign_pay_raw({"alg": self.alg, "now": t,
+                                    "tmb": b64_encode(self.tmb), "rvk": t})
+        except BaseException:
+            self.rvk = rvk  # Keep the old rvk if signing fails.
+            raise
         self.rvk = t
         return cz
 
