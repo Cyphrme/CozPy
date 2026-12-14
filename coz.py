@@ -440,6 +440,7 @@ class Key:
         """_check_pub errors if alg is ECDSA and pub is not on the curve.
         Divergence: Go also checks Ed448 points, which pyca can't."""
         p = self._params()
+        # TODO: check Ed448 pub is a valid point once pyca can decode points.
         if p and p.genus == "ECDSA":
             try:
                 self._ec_pub()
