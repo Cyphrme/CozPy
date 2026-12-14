@@ -76,11 +76,6 @@ and SHAKE256.
   only on crafted signatures with non-canonical or small-order points.
 - Ed448 `pub` is not checked to be a valid point, since pyca can't decode
   one. An invalid `pub` still never verifies.
-- `canonical(raw, can)` with a `can` list raises `NOT_OBJECT` when raw is not
-  an object. Go returns `TYPE`, and for `null` it succeeds.
-- `sign_pay_json` raises `JSON` for an empty pay, where Go returns
-  `MISSING_PAY`. `sign_pay(None)` raises `AttributeError`, and `sign` with an
-  unknown alg raises `AttributeError`, both `CozError` in Go.
 - Signing a `null` pay raises. Go signs it, but then rejects the coz.
 
 ## License
