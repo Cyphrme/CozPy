@@ -546,8 +546,8 @@ class Key:
     def verify(self, dig, sig):
         """verify reports whether sig is valid over dig, typically cad. sig must
         be exactly the alg's size and, for ECDSA, low-S, so czd is canonical.
-        Divergence: Ed25519 uses OpenSSL's strict RFC 8032 check, not Go's
-        ZIP-215, and Ed25519ph and Ed448ph always return False."""
+        Divergence: Ed25519 and Ed448 use OpenSSL's strict RFC 8032 check, not
+        Go's cofactored one, and Ed25519ph and Ed448ph always return False."""
         p = self._params()
         if p is None or self.alg in UNSUPPORTED:
             return False

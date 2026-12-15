@@ -72,8 +72,9 @@ and SHAKE256.
 - Ed25519ph and Ed448ph are unsupported, since pyca/cryptography has no
   prehash EdDSA. `new_key` and `sign` raise, `verify` returns False, and
   `verify_coz` raises.
-- Ed25519 verifies with OpenSSL's RFC 8032 check, not Go's ZIP-215. They differ
-  only on crafted signatures with non-canonical or small-order points.
+- Ed25519 and Ed448 verify with OpenSSL's RFC 8032 check, not Go's cofactored
+  one (ZIP-215 for Ed25519). They differ only on crafted signatures with
+  non-canonical or small-order points.
 - Ed448 `pub` is not checked to be a valid point, since pyca can't decode
   one. An invalid `pub` still never verifies.
 
