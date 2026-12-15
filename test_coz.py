@@ -8,6 +8,16 @@ import coz
 
 VECTORS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test", "vectors.json")
 
+# DIVERGENT names the vectors where Go accepts low-order or non-canonical
+# EdDSA points that OpenSSL rejects. See the README.
+DIVERGENT = {"ed25519 low-order", "ed25519 non-canonical R", "ed448 low-order"}
+
+
+def supported(alg):
+    """supported reports whether CozPy can verify alg."""
+    return alg in coz.SIG_ALGS and alg not in coz.UNSUPPORTED
+
+
 # Go signed {"alg":alg} for the algs the vectors don't cover: (alg, pub, sig).
 GO = [
     ("ES224", "3dpDNg4ki2EVxgcLF2QpFKCELiZpJI9177lgpxiMxS0BRXsjwf7IcyjagihD-pts0gxq1hfFLag", "AGo8wUrbbwa_uQADwVCSaX3qIp5E-DuDUgbsAW5lMlOkeaF1Bw_1aQ6R9vcO7QcH16x36gIYLWk"),
@@ -39,11 +49,18 @@ class TestCoz(unittest.TestCase):
     """TestCoz tests the coz module."""
 
     def test_vectors(self):
-        """test_vectors runs every case in Coz's test/vectors.json."""
+        """test_vectors runs every case in Coz's test/vectors.json. It skips
+        cases for an alg CozPy doesn't support and the divergences in the README,
+        and names each skip."""
         with open(VECTORS, encoding="utf-8") as f:
             v = json.load(f)
         for c in v["cases"]:
             with self.subTest(op=c["op"], name=c["name"]):
+                alg = v["keys"].get(c.get("key"), {}).get("alg")
+                if alg and not supported(alg):
+                    self.skipTest(f"{alg} is not supported by CozPy")
+                if c["name"] in DIVERGENT:
+                    self.skipTest("OpenSSL's EdDSA check differs from Go's")
                 self.assertEqual(run(c, v["keys"]),
                                  (c["want"], c.get("code", ""), c.get("absent", [])))
 
