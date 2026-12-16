@@ -23,6 +23,9 @@ from cryptography.hazmat.primitives.asymmetric.utils import (
 
 MAX_SAFE_TIMESTAMP = 2**53 - 1
 RVK_MAX_SIZE = 2048  # Max revoke pay size in bytes, against DoS. 0 disables.
+# REVOKE_PUB_MAX is the largest pub that revoke puts in pay: ES512's 132
+# bytes, the largest classical pub.
+REVOKE_PUB_MAX = 132
 KEY_CANON = ["alg", "pub"]
 CZD_CANON = ["cad", "sig"]
 
@@ -691,7 +694,8 @@ class Key:
 
     def revoke(self):
         """revoke returns a signed self-revoke coz and sets key.rvk to its
-        time. Revoking an already revoked key is allowed, as in Go."""
+        time. Revoking an already revoked key is allowed, as in Go. revoke
+        includes pub in pay when pub is at most 132 bytes."""
         try:
             self.consistent()
         except CozError as e:
@@ -700,12 +704,23 @@ class Key:
         # Signing refuses a revoked key, so clear rvk while signing, as Go does.
         rvk, self.rvk = self.rvk, 0
         try:
-            cz = self.sign_pay_raw({"alg": self.alg, "now": t,
-                                    "tmb": b64_encode(self.tmb), "rvk": t})
+            pay = {"alg": self.alg, "now": t, "tmb": b64_encode(self.tmb), "rvk": t}
+            # Classical keys carry pub in pay so the revoke is self-contained;
+            # larger keys go in the coz's key instead (see revoke_with_key).
+            if len(self.pub) <= REVOKE_PUB_MAX:
+                pay["pub"] = b64_encode(self.pub)
+            cz = self.sign_pay_raw(pay)
         except BaseException:
             self.rvk = rvk  # Keep the old rvk if signing fails.
             raise
         self.rvk = t
+        return cz
+
+    def revoke_with_key(self):
+        """revoke_with_key returns a signed revoke coz with the public key in
+        key, for keys whose pub is too large for a revoke pay."""
+        cz = self.revoke()
+        cz.key = Key(alg=self.alg, pub=self.pub, tmb=self.tmb)  # Never prv.
         return cz
 
     def is_revoked(self):

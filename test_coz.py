@@ -86,6 +86,29 @@ class TestCoz(unittest.TestCase):
                 self.assertTrue(pub.verify_coz(k.revoke()))
                 self.assertTrue(k.is_revoked())
 
+    def test_revoke_pub(self):
+        """test_revoke_pub checks that revoke puts pub in pay only when pub is
+        at most REVOKE_PUB_MAX, and that revoke_with_key attaches the public
+        key without prv."""
+        for name, alg, limit, want in [
+            ("ES256", "ES256", coz.REVOKE_PUB_MAX, True),
+            ("ES512", "ES512", coz.REVOKE_PUB_MAX, True),  # Exactly 132 bytes.
+            ("over max", "ES256", 63, False),  # As for a pub over 132 bytes.
+        ]:
+            with self.subTest(name):
+                k = coz.new_key(alg)
+                coz.REVOKE_PUB_MAX, old = limit, coz.REVOKE_PUB_MAX
+                try:
+                    cz = k.revoke_with_key()
+                finally:
+                    coz.REVOKE_PUB_MAX = old
+                self.assertEqual("pub" in json.loads(cz.pay), want)
+                self.assertEqual(cz.key.to_json(), coz.Key(
+                    alg=alg, tmb=k.tmb, pub=k.pub).to_json())
+                got = coz.Coz.from_json(cz.to_json())
+                self.assertTrue(got.key.verify_coz(got))
+                self.assertTrue(coz.parse_pay(got.pay)[0].is_revoke())
+
     def test_errors(self):
         """test_errors checks errors the vectors don't cover."""
         golden = coz.Key(alg="ES256", pub=coz.b64_decode(
