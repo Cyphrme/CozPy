@@ -63,7 +63,8 @@ Human messages are unchanged.
 | `Key.SignPayJSON`         | `key.sign_pay_json(raw)`                    |
 | `Key.SignCoz`             | `key.sign_coz(cz)`                          |
 | `Key.VerifyCoz`           | `key.verify_coz(cz)`                        |
-| `Key.Revoke`, `IsRevoked` | `key.revoke()`, `key.is_revoked()`          |
+| `Key.Revoke`, `RevokeWithKey` | `key.revoke()`, `key.revoke_with_key()`   |
+| `Key.IsRevoked`           | `key.is_revoked()`                          |
 | `Coz.UnmarshalJSON`       | `Coz.from_json(raw)`, `cz.to_json()`        |
 | `Coz.Meta`, `MetaWithAlg` | `cz.meta()`, `cz.meta_with_alg(alg)`        |
 | `Pay.UnmarshalJSON`       | `parse_pay(raw)`                            |
