@@ -7,11 +7,21 @@ codes.
 
 ## Install
 CozPy is one file, `coz.py`, for Python 3.10+. Its only dependency is pyca
-[cryptography](https://cryptography.io) 40 or later. pip is not needed:
+[cryptography](https://cryptography.io) 40 or later. MLDSA65-Ed25519 needs
+cryptography 48 or later built with OpenSSL 3.5 or later, as pyca's wheels
+are, and is unsupported otherwise. pip is not needed:
 
 ```sh
 sudo apt install python3-cryptography   # Or your distro's package.
 PYTHONPATH=/path/to/CozPy python3 -c 'import coz'
+```
+
+If your distro's package is older than 48, unzip a cryptography wheel from
+[PyPI](https://pypi.org/project/cryptography/#files) instead:
+
+```sh
+python3 -m zipfile -e cryptography-*.whl /path/to/pyca
+PYTHONPATH=/path/to/CozPy:/path/to/pyca python3 -c 'import coz'
 ```
 
 Or with pip: `pip install cryptography`, then put `coz.py` on your path.
@@ -64,17 +74,20 @@ Human messages are unchanged.
 | `Marshal`                 | `marshal(v)`                                |
 
 ## Algorithms
-ES224, ES256, ES384, ES512, ES256k, Ed25519 and Ed448, with hashes SHA-224,
-SHA-256, SHA-384, SHA-512, SHA3-224, SHA3-256, SHA3-384, SHA3-512, SHAKE128
-and SHAKE256.
+ES224, ES256, ES384, ES512, ES256k, Ed25519, Ed448 and MLDSA65-Ed25519, with
+hashes SHA-224, SHA-256, SHA-384, SHA-512, SHA3-224, SHA3-256, SHA3-384,
+SHA3-512, SHAKE128 and SHAKE256.
 
 ## Divergences from Go
 - Ed25519ph and Ed448ph are unsupported, since pyca/cryptography has no
   prehash EdDSA. `new_key` and `sign` raise, `verify` returns False, and
   `verify_coz` raises.
-- Ed25519 and Ed448 verify with OpenSSL's RFC 8032 check, not Go's cofactored
-  one (ZIP-215 for Ed25519). They differ only on crafted signatures with
-  non-canonical or small-order points.
+- BLS12-381 is unsupported, since pyca/cryptography has no BLS. It is an
+  unknown alg.
+- Ed25519, including the Ed25519 half of MLDSA65-Ed25519, and Ed448 verify
+  with OpenSSL's RFC 8032 check, not Go's cofactored one (ZIP-215 for
+  Ed25519). They differ only on crafted signatures with non-canonical or
+  small-order points.
 - Ed448 `pub` is not checked to be a valid point, since pyca can't decode
   one. An invalid `pub` still never verifies.
 

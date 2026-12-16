@@ -13,13 +13,21 @@ import time
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519
 from cryptography.hazmat.primitives.asymmetric.utils import (
     decode_dss_signature,
     encode_dss_signature,
 )
+
+try:
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+
+    # pyca 47 has the module but only 48+ wheels can run ML-DSA, so try it.
+    mldsa.MLDSA65PrivateKey.from_seed_bytes(bytes(32))
+except (ImportError, UnsupportedAlgorithm):
+    mldsa = None
 
 MAX_SAFE_TIMESTAMP = 2**53 - 1
 RVK_MAX_SIZE = 2048  # Max revoke pay size in bytes, against DoS. 0 disables.
@@ -105,10 +113,25 @@ SIG_ALGS = {
     "Ed25519ph": SigAlg("EdDSA", "SHA-512", 32, 32, 64),
     "Ed448": SigAlg("EdDSA", "SHAKE256", 57, 57, 114),
     "Ed448ph": SigAlg("EdDSA", "SHAKE256", 57, 57, 114),
+    # ML-DSA-65 || Ed25519 for pub (1952 + 32), prv (two 32 byte seeds), and
+    # sig (3309 + 64).
+    "MLDSA65-Ed25519": SigAlg("CompositeMLDSA", "SHA-512", 1984, 64, 3373),
 }
 
+# BLS12-381 is absent, so unknown, since pyca/cryptography has no BLS.
 # pyca/cryptography has no prehash EdDSA, so these algs can't sign or verify.
-UNSUPPORTED = frozenset({"Ed25519ph", "Ed448ph"})
+# MLDSA65-Ed25519 needs pyca 48+ with ML-DSA in its backend.
+UNSUPPORTED = frozenset({"Ed25519ph", "Ed448ph"} |
+                        ({"MLDSA65-Ed25519"} if mldsa is None else set()))
+
+# MLDSA65-Ed25519 is the RFC 10073 composite id-MLDSA65-Ed25519-SHA512 with
+# cad as the message and an empty context. The prefix and label bind both
+# halves to this composite, so neither verifies as a plain signature of cad.
+_MLDSA_PREFIX = b"CompositeAlgorithmSignatures2025"
+_MLDSA_LABEL = b"COMPSIG-MLDSA65-Ed25519-SHA512"
+_MLDSA_PUB = 1952  # Size of the ML-DSA-65 half of pub.
+_MLDSA_SEED = 32  # Size of the ML-DSA-65 half of prv.
+_MLDSA_SIG = 3309  # Size of the ML-DSA-65 half of sig.
 
 _PYCA_HASHES = {
     "SHA-224": hashes.SHA224,
@@ -116,6 +139,12 @@ _PYCA_HASHES = {
     "SHA-384": hashes.SHA384,
     "SHA-512": hashes.SHA512,
 }
+
+
+def _mldsa_message(cad):
+    """_mldsa_message returns the RFC 10073 message representative M' for cad:
+    Prefix || Label || len(ctx) || ctx || SHA-512(cad), with an empty ctx."""
+    return _MLDSA_PREFIX + _MLDSA_LABEL + b"\0" + hashlib.sha512(cad).digest()
 
 
 def now():
@@ -514,6 +543,12 @@ class Key:
                 n = k.public_key().public_numbers()
                 half = p.pub_size // 2
                 return n.x.to_bytes(half, "big") + n.y.to_bytes(half, "big")
+            if p.genus == "CompositeMLDSA":
+                if mldsa is None:
+                    return b""
+                pq = mldsa.MLDSA65PrivateKey.from_seed_bytes(self.prv[:_MLDSA_SEED])
+                ed = ed25519.Ed25519PrivateKey.from_private_bytes(self.prv[_MLDSA_SEED:])
+                return pq.public_key().public_bytes_raw() + ed.public_key().public_bytes_raw()
             cls = ed448.Ed448PrivateKey if p.pub_size == 57 else ed25519.Ed25519PrivateKey
             return cls.from_private_bytes(self.prv).public_key().public_bytes_raw()
         except ValueError:
@@ -538,6 +573,13 @@ class Key:
                     s = p.order - s
                 half = p.sig_size // 2
                 return r.to_bytes(half, "big") + s.to_bytes(half, "big")
+            if p.genus == "CompositeMLDSA":
+                # Both halves sign M'. pyca's ML-DSA signing is hedged, FIPS
+                # 204's default, so the same cad gives a different sig each time.
+                m = _mldsa_message(dig)
+                pq = mldsa.MLDSA65PrivateKey.from_seed_bytes(self.prv[:_MLDSA_SEED])
+                ed = ed25519.Ed25519PrivateKey.from_private_bytes(self.prv[_MLDSA_SEED:])
+                return pq.sign(m, _MLDSA_LABEL) + ed.sign(m)
             cls = ed448.Ed448PrivateKey if self.alg == "Ed448" else ed25519.Ed25519PrivateKey
             return cls.from_private_bytes(self.prv).sign(dig)
         except ValueError as e:
@@ -546,7 +588,8 @@ class Key:
     def verify(self, dig, sig):
         """verify reports whether sig is valid over dig, typically cad. sig must
         be exactly the alg's size and, for ECDSA, low-S, so czd is canonical.
-        Divergence: Ed25519 and Ed448 use OpenSSL's strict RFC 8032 check, not
+        For MLDSA65-Ed25519 both halves must verify. Divergence: Ed25519 (also
+        in MLDSA65-Ed25519) and Ed448 use OpenSSL's strict RFC 8032 check, not
         Go's cofactored one, and Ed25519ph and Ed448ph always return False."""
         p = self._params()
         if p is None or self.alg in UNSUPPORTED:
@@ -562,6 +605,14 @@ class Key:
                     return False
                 self._ec_pub().verify(encode_dss_signature(r, s), dig,
                                       ec.ECDSA(_PYCA_HASHES[p.hash]()))
+            elif p.genus == "CompositeMLDSA":
+                m = _mldsa_message(dig)
+                # Ed25519 first since it is cheaper, as in Go. Each raises on
+                # failure, so both must pass.
+                ed25519.Ed25519PublicKey.from_public_bytes(self.pub[_MLDSA_PUB:]).verify(
+                    sig[_MLDSA_SIG:], m)
+                mldsa.MLDSA65PublicKey.from_public_bytes(self.pub[:_MLDSA_PUB]).verify(
+                    sig[:_MLDSA_SIG], m, _MLDSA_LABEL)
             elif self.alg == "Ed25519":
                 ed25519.Ed25519PublicKey.from_public_bytes(self.pub).verify(sig, dig)
             else:
@@ -724,6 +775,9 @@ def new_key(alg):
         k.prv = d.to_bytes(p.prv_size, "big")
     elif alg == "Ed448":
         k.prv = ed448.Ed448PrivateKey.generate().private_bytes_raw()
+    elif p.genus == "CompositeMLDSA":  # Independent keys, as in Go.
+        k.prv = (mldsa.MLDSA65PrivateKey.generate().private_bytes_raw() +
+                 ed25519.Ed25519PrivateKey.generate().private_bytes_raw())
     else:
         k.prv = ed25519.Ed25519PrivateKey.generate().private_bytes_raw()
     k.pub = k._calc_pub()
