@@ -83,8 +83,11 @@ SHA3-512, SHAKE128 and SHAKE256.
 - Ed25519ph and Ed448ph are unsupported, since pyca/cryptography has no
   prehash EdDSA. `new_key` and `sign` raise, `verify` returns False, and
   `verify_coz` raises.
-- BLS12-381 is unsupported, since pyca/cryptography has no BLS. It is an
-  unknown alg.
+- BLS12-381 is unsupported, since pyca/cryptography has no BLS. It is handled
+  like an unknown alg: `new_key`, `sign`, `sign_pay`, and `meta` raise
+  `UNKNOWN_ALG`, and `verify` returns False. A BLS key with `pub` raises
+  `KEY` ("incorrect pub length") from `from_json`, `consistent`,
+  `thumbprint`, and `verify_coz`, and `revoke` raises `KEY_INCONSISTENT`.
 - Ed25519, including the Ed25519 half of MLDSA65-Ed25519, and Ed448 verify
   with OpenSSL's RFC 8032 check, not Go's cofactored one (ZIP-215 for
   Ed25519). They differ only on crafted signatures with non-canonical or
